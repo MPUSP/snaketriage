@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import umap
 from sklearn import cluster, metrics
+from keybert import KeyBERT
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -22,6 +25,114 @@ class ClusterEmbeddings:
         self.repo_owner: str | None = None
         self.repo_name: str | None = None
         self.labels: np.ndarray | None = None
+
+    @staticmethod
+    def _normalize_text(raw: str | None) -> str:
+        if not raw:
+            return ""
+        text = raw.replace("\r", " ")
+        text = text.replace("\n", " ")
+        text = re.sub(r"\s+", " ", text).strip()
+        return text
+
+    def pick_representative_issues(
+        self,
+        cluster_id: int,
+        *,
+        top_k: int = 5,
+        max_per_cluster: int | None = None,
+    ) -> list[dict[str, object]]:
+        """Select issues closest to the cluster centroid."""
+        if self.labels is None:
+            raise ValueError("Labels have not been computed yet.")
+
+        members = [idx for idx, label in enumerate(self.labels) if label == cluster_id]
+        if not members:
+            return []
+
+        cluster_vectors = self._normalize_embeddings()[members]
+        centroid = cluster_vectors.mean(axis=0)
+        centroid_norm = np.linalg.norm(centroid)
+        if centroid_norm == 0:
+            centroid_norm = 1.0
+        centroid = centroid / centroid_norm
+
+        sims = cluster_vectors @ centroid
+        ranked = sorted(
+            zip(members, sims.tolist()),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+
+        selected: list[dict[str, object]] = []
+        seen: set[int] = set()
+        limit = max_per_cluster if max_per_cluster is not None else top_k
+        for idx, score in ranked:
+            if len(selected) >= limit:
+                break
+            if idx in seen:
+                continue
+            issue = dict(self.issues[idx])
+            issue["score"] = float(score)
+            selected.append({"index": idx, **issue})
+            seen.add(idx)
+
+        return selected
+
+    def extract_cluster_phrases(
+        self,
+        cluster_id: int,
+        *,
+        top_n: int = 8,
+        min_phrase_len: int = 2,
+        max_phrase_len: int = 4,
+        min_score: float = 0.3,
+    ) -> list[dict[str, float]]:
+        """Extract likely key phrases from the titles and bodies of the cluster's issues."""
+        if self.labels is None:
+            raise ValueError("Labels have not been computed yet.")
+
+        members = [idx for idx, label in enumerate(self.labels) if label == cluster_id]
+        if not members:
+            return []
+
+        doc = " ".join(
+            f"{self.issues[idx].get('title', '')} {self.issues[idx].get('body', '')}"
+            for idx in members
+        )
+        kw_model = KeyBERT()
+        keywords = kw_model.extract_keywords(
+            doc,
+            keyphrase_ngram_range=(min_phrase_len, max_phrase_len),
+            stop_words="english",
+            use_mmr=True,
+            diversity=0.5,
+            top_n=top_n,
+        )
+        return [{kw: float(score)} for kw, score in keywords if score >= min_score]
+
+    def summarize_cluster(
+        self,
+        cluster_id: int,
+        *,
+        top_k: int = 5,
+        top_n_phrases: int = 8,
+    ) -> dict[str, object]:
+        representatives = self.pick_representative_issues(cluster_id, top_k=top_k)
+        phrases = self.extract_cluster_phrases(cluster_id, top_n=top_n_phrases)
+        return {
+            "cluster_id": int(cluster_id),
+            "representative_issues": [
+                {
+                    "number": issue.get("number"),
+                    "title": issue.get("title"),
+                    "url": issue.get("url"),
+                    "score": issue.get("score"),
+                }
+                for issue in representatives
+            ],
+            "key_phrases": phrases,
+        }
 
     def _normalize_embeddings(self) -> np.ndarray:
         if self.embeddings.size == 0:
@@ -116,6 +227,7 @@ class ClusterEmbeddings:
             self.write_cluster_figure(output_figure)
             output_table = output_dir / "issue_clusters.csv"
             self.write_cluster_table(output_table)
+            self.write_cluster_summaries(output_dir / "issue_cluster_summaries.json")
 
         return self.labels
 
@@ -216,39 +328,70 @@ class ClusterEmbeddings:
 
         # make a DataFrame from the issues and drop unnecessary columns
         df = pd.DataFrame(self.issues)
-        df.drop(columns=["text", "body", "id"], errors="ignore")
+        df = df.drop(columns=["text", "body", "id"], errors="ignore")
         df["cluster_id"] = self.labels
 
-        # create a priority score between 0 and 1 based on number of comments, recent activity, etc.
-        df["age"] = pd.Timestamp.now(tz="UTC") - pd.to_datetime(
+        # add summary metrics based on number of comments, recent activity, etc.
+        df["age_days"] = pd.Timestamp.now(tz="UTC") - pd.to_datetime(
             df["updated_at"], utc=True
         )
-        age_max = df["age"].max()
+        age_max = df["age_days"].max()
         if age_max == pd.Timedelta(0):
             age_max = pd.Timedelta(1)
-        df["age"] = 1 - (df["age"] / age_max)
+        df["age_relative"] = df["age_days"] / age_max
         comments_max = df["comments"].max()
         if not comments_max or pd.isna(comments_max):
             comments_max = 1
-        df["priority"] = (df["comments"] / comments_max + df["age"]) / 2
 
-        # change order of columns and sort by cluster and priority
+        # change order of columns and sort by cluster and recency
         df = df[
             [
                 "cluster_id",
-                "priority",
                 "number",
                 "labels",
                 "comments",
+                "age_days",
+                "age_relative",
                 "title",
                 "url",
                 "created_at",
                 "updated_at",
             ]
         ]
-        df = df.sort_values(["cluster_id", "priority"], ascending=[True, False])
+        df["cluster_age"] = df.groupby("cluster_id")["age_relative"].transform("mean")
+        df["cluster_comments"] = df.groupby("cluster_id")["comments"].transform("mean")
+        df = df.sort_values(["cluster_id", "age_relative"], ascending=[True, True])
 
         # export CSV file to disk
         df.to_csv(output_file, index=False)
         logger.info("Saved cluster table to %s", output_file)
+        return output_file
+
+    def write_cluster_summaries(
+        self,
+        output_path: Path,
+        *,
+        top_k: int = 5,
+        top_n_phrases: int = 8,
+    ) -> Path:
+        if self.labels is None:
+            self.cluster_embeddings()
+
+        output_file = Path(output_path)
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+
+        summaries = []
+        for cluster_id in sorted(np.unique(self.labels)):
+            summaries.append(
+                self.summarize_cluster(
+                    cluster_id,
+                    top_k=top_k,
+                    top_n_phrases=top_n_phrases,
+                )
+            )
+
+        with output_file.open("w", encoding="utf-8") as fh:
+            json.dump(summaries, fh, ensure_ascii=False, indent=2)
+
+        logger.info("Saved cluster summary metadata to %s", output_file)
         return output_file

@@ -86,6 +86,8 @@ export GITHUB_TOKEN=<your_token_here>
   - Affiliation: [Max-Planck-Unit for the Science of Pathogens](https://www.mpusp.mpg.de/) (MPUSP), Berlin, Germany
   - ORCID profile: https://orcid.org/0000-0002-3913-153X
   - github page: https://github.com/m-jahn
+- AI contributions
+  - Copilot was used for planning and drafting boilerplate code
 
 ## License
 

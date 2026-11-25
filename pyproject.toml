@@ -25,6 +25,7 @@ dependencies = [
   "umap-learn>=0.5.7",
   "plotly>=5.24.1",
   "ruff>=0.17.5,<0.18",
+  "keybert>=0.9.0,<0.10",
 ]
 
 [project.scripts]

@@ -24,3 +24,9 @@ jobs:
 
       - name: test-clustering
         run: pixi run pytest-cluster
+      
+      - name: test-small-repo
+        run: pixi run test-small-repo
+
+      - name: test-page-build
+        run: pixi run render-page

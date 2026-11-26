@@ -12,10 +12,10 @@ The goal is also to flag issues/meta-issues that are potentially outdated and su
 The tool can be run locally or as a Github action.
 Briefly, it consists of the following steps:
 
-1. Fetch open issues from the Snakemake GitHub repository.
+1. Fetch open issues from the Snakemake GitHub repository using [PyGithub](https://github.com/PyGithub/PyGithub).
 2. Embed issue text using a sentence-transformer model.
-3. Cluster issues by similarity into meta-issues, identify overarching topics
-4. Post-processing: Rank meta-issues by relevance (code impact, criticality, age)
+3. Cluster issues by similarity into meta-issues, identify overarching topics using [KeyBERT](https://github.com/MaartenGr/KeyBERT)
+4. Post-processing: Rank meta-issues by relevance (code impact, criticality, age); *in progress*
 5. Render results as a static web page, served on [GitHub.io](https://mpusp.github.io/snaketriage)
 
 ## Project layout
@@ -28,6 +28,9 @@ Briefly, it consists of the following steps:
 - `data/models/` — downloaded sentence-transformer models
 - `data/embeddings/` — serialized embeddings and metadata
 - `data/clusters/` — generated output, including cluster figures and tables
+- `page/` — static page source files
+- `build/` — generated static site output (not committed)
+- `.github/workflows` — GitHub Actions workflow files
 
 ## Setup
 
@@ -87,7 +90,8 @@ export GITHUB_TOKEN=<your_token_here>
   - ORCID profile: https://orcid.org/0000-0002-3913-153X
   - github page: https://github.com/m-jahn
 - AI contributions
-  - Copilot was used for planning and drafting boilerplate code
+  - Copilot was used for planning as well as drafting boilerplate code
+  - all code was thoroughly reviewed and tested by the author
 
 ## License
 

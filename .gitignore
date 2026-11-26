@@ -7,3 +7,7 @@
 .venv
 __pycache__/
 *.pyc
+
+# page builds
+page/index.md
+build/*

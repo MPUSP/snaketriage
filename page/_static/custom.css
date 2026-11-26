@@ -1,0 +1,32 @@
+/* Custom sphinx-design badges */
+
+/* Define CSS variables for the custom lightgrey color */
+:root {
+    --sd-color-lightgrey: #e9ecef;
+    --sd-color-lightgrey-text: #495057;
+    --sd-color-lightgrey-highlight: #dee2e6;
+}
+
+/* Light grey badge - similar to bdg-muted and bdg-dark but lighter */
+.sd-bg-lightgrey {
+    background-color: var(--sd-color-lightgrey) !important;
+}
+
+.sd-bg-text-lightgrey {
+    color: var(--sd-color-lightgrey-text) !important;
+}
+
+.sd-outline-lightgrey {
+    border-color: var(--sd-color-lightgrey) !important;
+}
+
+button.sd-bg-lightgrey:focus,
+a.sd-bg-lightgrey:focus-visible {
+    outline-color: var(--sd-color-lightgrey-highlight) !important;
+}
+
+a.sd-bg-lightgrey:hover,
+button.sd-bg-lightgrey:hover {
+    background-color: var(--sd-color-lightgrey-highlight) !important;
+}
+

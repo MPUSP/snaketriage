@@ -35,6 +35,21 @@ class ClusterEmbeddings:
         text = re.sub(r"\s+", " ", text).strip()
         return text
 
+    def _abbreviate_title(self, title: str, max_len: int = 75) -> str:
+        if not title:
+            return ""
+        if len(title) <= max_len:
+            return title
+        return title[:max_len].rstrip() + "..."
+
+    def _buttonify(self, input: str, age_relative: float) -> str:
+        if age_relative >= 0.67:
+            return f"{{bdg-danger}}`{input}`"
+        elif age_relative >= 0.33:
+            return f"{{bdg-warning}}`{input}`"
+        else:
+            return f"{{bdg-success}}`{input}`"
+
     def pick_representative_issues(
         self,
         cluster_id: int,
@@ -86,7 +101,7 @@ class ClusterEmbeddings:
         top_n: int = 8,
         min_phrase_len: int = 2,
         max_phrase_len: int = 4,
-        min_score: float = 0.3,
+        min_score: float = 0.33,
     ) -> list[dict[str, float]]:
         """Extract likely key phrases from the titles and bodies of the cluster's issues."""
         if self.labels is None:
@@ -306,11 +321,9 @@ class ClusterEmbeddings:
             title=f"Issue clusters for {len(self.issues)} issues ({self.repo_owner}/{self.repo_name})",
             template="plotly_white",
             legend_title_text="Clusters",
-            xaxis_title="UMAP 1",
-            yaxis_title="UMAP 2",
             hovermode="closest",
-            width=1100,
-            height=800,
+            width=900,
+            height=700,
         )
         figure.write_html(str(output_file), include_plotlyjs="cdn")
         logger.info("Saved interactive cluster figure to %s", output_file)
@@ -342,29 +355,45 @@ class ClusterEmbeddings:
         comments_max = df["comments"].max()
         if not comments_max or pd.isna(comments_max):
             comments_max = 1
+        df["comments_relative"] = df["comments"] / comments_max
 
-        # change order of columns and sort by cluster and recency
-        df = df[
-            [
-                "cluster_id",
-                "number",
-                "labels",
-                "comments",
-                "age_days",
-                "age_relative",
-                "title",
-                "url",
-                "created_at",
-                "updated_at",
-            ]
-        ]
-        df["cluster_age"] = df.groupby("cluster_id")["age_relative"].transform("mean")
-        df["cluster_comments"] = df.groupby("cluster_id")["comments"].transform("mean")
+        # format selected data items and sort table
         df = df.sort_values(["cluster_id", "age_relative"], ascending=[True, True])
+        df["number"] = df["number"].where(
+            df["url"].isna(), "[" + df["number"].astype(str) + "](" + df["url"] + ")"
+        )
+        df["title"] = df["title"].apply(self._abbreviate_title)
+        df["age_days"] = df.apply(
+            lambda row: self._buttonify(
+                str(row["age_days"].days) + " days", row["age_relative"]
+            ),
+            axis=1,
+        )
+        df["comments"] = df.apply(
+            lambda row: self._buttonify(
+                str(row["comments"]), row["comments_relative"]
+            ),
+            axis=1,
+        )
+        df["created_at"] = pd.to_datetime(df["created_at"], utc=True).dt.date
+        df["updated_at"] = pd.to_datetime(df["updated_at"], utc=True).dt.date
 
-        # export CSV file to disk
-        df.to_csv(output_file, index=False)
-        logger.info("Saved cluster table to %s", output_file)
+        # export CSV files to disk, one for each cluster
+        for cluster_id, cluster_df in df.groupby("cluster_id"):
+            cluster_output = output_file.parent / f"issue_cluster_{cluster_id}.csv"
+            cluster_df = cluster_df[
+                [
+                    "number",
+                    "title",
+                    "created_at",
+                    "updated_at",
+                    "comments",
+                    "age_days",
+                ]
+            ]
+            cluster_df.to_csv(cluster_output, index=False, header=False)
+            logger.info("Saved cluster table to %s", cluster_output)
+
         return output_file
 
     def write_cluster_summaries(
@@ -380,14 +409,12 @@ class ClusterEmbeddings:
         output_file = Path(output_path)
         output_file.parent.mkdir(parents=True, exist_ok=True)
 
-        summaries = []
+        summaries = {}
         for cluster_id in sorted(np.unique(self.labels)):
-            summaries.append(
-                self.summarize_cluster(
-                    cluster_id,
-                    top_k=top_k,
-                    top_n_phrases=top_n_phrases,
-                )
+            summaries[int(cluster_id)] = self.summarize_cluster(
+                cluster_id,
+                top_k=top_k,
+                top_n_phrases=top_n_phrases,
             )
 
         with output_file.open("w", encoding="utf-8") as fh:

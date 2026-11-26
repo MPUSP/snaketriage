@@ -21,4 +21,4 @@ def test_cluster_issues(tmp_path):
 
     # test output
     assert isinstance(clusters, int)
-    assert (tmp_path / "clusters" / "issue_clusters.csv").exists()
+    assert (tmp_path / "clusters" / "issue_cluster_0.csv").exists()
